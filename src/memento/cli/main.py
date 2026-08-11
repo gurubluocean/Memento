@@ -14,6 +14,8 @@ from memento.renderer import (
 )
 from memento.utils import format_duration
 
+from memento.doctor import DoctorService
+
 app = typer.Typer(
     help="Memento - Your private AI memory for conversations.",
 )
@@ -410,6 +412,25 @@ def report(
         raise typer.Exit(code=1)
 
     render_report(report_markdown)
+
+@app.command()
+def doctor() -> None:
+    """Check Memento's runtime dependencies and storage."""
+
+    checks = DoctorService().run()
+
+    for check in checks:
+        if check.ok:
+            console.print(
+                f"[green]✓ {check.name}[/green] {check.detail}"
+            )
+        else:
+            console.print(
+                f"[red]✗ {check.name}[/red] {check.detail}"
+            )
+
+    if not all(check.ok for check in checks):
+        raise typer.Exit(code=1)
 
 def main() -> None:
     app()
