@@ -22,7 +22,8 @@ class SchemaManager:
 
                     transcript_path TEXT,
                     report_path TEXT,
-                    report_json_path TEXT
+                    report_json_path TEXT,
+                    status TEXT NOT NULL DEFAULT 'PROCESSING'
                 );
 
                 CREATE TABLE IF NOT EXISTS summaries (
@@ -35,6 +36,7 @@ class SchemaManager:
                     summary TEXT NOT NULL,
                     context TEXT,
 
+                    UNIQUE (meeting_id, chunk_index),
                     FOREIGN KEY(meeting_id)
                         REFERENCES meetings(id)
                         ON DELETE CASCADE

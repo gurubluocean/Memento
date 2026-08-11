@@ -11,12 +11,30 @@ class MeetingPersistenceService:
         self,
         result: MeetingResult,
     ) -> None:
+        meeting_id = result.recording.file_path.parent.name
+
         with self.database.connect() as connection:
             cursor = connection.cursor()
 
             connection.execute("BEGIN")
 
             try:
+                cursor.execute(
+                    """
+                    DELETE FROM decisions
+                    WHERE meeting_id = ?
+                    """,
+                    (meeting_id,),
+                )
+
+                cursor.execute(
+                    """
+                    DELETE FROM action_items
+                    WHERE meeting_id = ?
+                    """,
+                    (meeting_id,),
+                )
+
                 self._save_decisions(cursor, result)
                 self._save_action_items(cursor, result)
 
@@ -46,9 +64,10 @@ class MeetingPersistenceService:
                 directory,
                 transcript_path,
                 report_path,
-                report_json_path
+                report_json_path,
+                status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 meeting_dir.name,
@@ -59,6 +78,7 @@ class MeetingPersistenceService:
                 str(result.transcript_path),
                 report_path,
                 report_json_path,
+                "PROCESSING",
             ),
         )
 
@@ -143,19 +163,35 @@ class MeetingPersistenceService:
         self,
         result: MeetingResult,
     ) -> None:
+        meeting_dir = result.recording.file_path.parent
+
         with self.database.connect() as connection:
-            cursor = connection.cursor()
-
-            connection.execute("BEGIN")
-
-            try:
-                self._save_meeting(cursor, result)
-
-                connection.commit()
-
-            except Exception:
-                connection.rollback()
-                raise
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO meetings (
+                    id,
+                    created_at,
+                    duration_seconds,
+                    language,
+                    directory,
+                    transcript_path,
+                    report_path,
+                    report_json_path
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    meeting_dir.name,
+                    result.recording.started_at.isoformat(),
+                    result.recording.duration_seconds,
+                    result.transcript.language,
+                    str(meeting_dir),
+                    None,
+                    None,
+                    None,
+                ),
+            )
+            connection.commit()
 
     def update_report_paths(
         self,
@@ -177,5 +213,21 @@ class MeetingPersistenceService:
                     str(result.json_report),
                     meeting_id,
                 ),
+            )
+            connection.commit()
+
+    def update_status(
+        self,
+        meeting_id: str,
+        status: str,
+    ) -> None:
+        with self.database.connect() as connection:
+            connection.execute(
+                """
+                UPDATE meetings
+                SET status = ?
+                WHERE id = ?
+                """,
+                (status, meeting_id),
             )
             connection.commit()

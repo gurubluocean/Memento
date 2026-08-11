@@ -73,6 +73,7 @@ def list_meetings(
     table.add_column("Duration", justify="right")
     table.add_column("Chunks", justify="right")
     table.add_column("Language")
+    table.add_column("Status")
 
     for index, meeting in enumerate(meetings, start=1):
         language = meeting["language"] or "-"
@@ -83,6 +84,7 @@ def list_meetings(
             format_duration(meeting["duration_seconds"]),
             str(meeting["chunk_count"]),
             language,
+            meeting["status"]
         )
 
     console.print(table)
@@ -117,6 +119,10 @@ def show(
     metadata.add_row(
         "Language",
         meeting["language"] or "-",
+    )
+    metadata.add_row(
+        "Status",
+        meeting["status"],
     )
     metadata.add_row(
         "Persisted chunks",

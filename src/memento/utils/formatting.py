@@ -3,7 +3,15 @@ def format_duration(seconds: float | int | None) -> str:
     if seconds is None:
         return "-"
 
-    total_seconds = max(0, int(round(seconds)))
+    seconds = max(0, float(seconds))
+
+    if seconds < 0.001:
+        return "<1ms"
+
+    if seconds < 1:
+        return f"{seconds * 1000:.0f}ms"
+
+    total_seconds = int(round(seconds))
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
 

@@ -16,6 +16,7 @@ class QueryService:
                 m.created_at,
                 m.duration_seconds,
                 m.language,
+                m.status,
                 COUNT(s.id) AS chunk_count
             FROM meetings m
             LEFT JOIN summaries s
@@ -35,7 +36,8 @@ class QueryService:
                 m.id,
                 m.created_at,
                 m.duration_seconds,
-                m.language
+                m.language,
+                m.status
             ORDER BY m.created_at DESC
             LIMIT ?
         """
@@ -66,7 +68,8 @@ class QueryService:
                     directory,
                     transcript_path,
                     report_path,
-                    report_json_path
+                    report_json_path,
+                    status
                 FROM meetings
                 WHERE id = ?
                 """,
