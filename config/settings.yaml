@@ -1,0 +1,44 @@
+app:
+  name: Memento
+  tagline: "Your private AI memory for conversations."
+
+recording:
+  directory: data/recordings
+  format: wav
+
+  input_device: ":0"
+
+  sample_rate: 16000
+  channels: 1
+
+  keep_audio: true
+  retention_days: 180
+
+transcription:
+  model: small
+  compute_type: int8
+  beam_size: 5
+  vad_filter: true
+  language: null
+  
+  output_directory: data/transcripts
+
+chunking:
+  target_tokens: 1800
+  overlap_tokens: 150
+
+llm:
+  provider: ollama
+  host: http://127.0.0.1:11434
+
+  model: qwen3:4b-instruct
+  context_size: 8192
+  temperature: 0.1
+  max_tokens: 2048
+
+storage:
+  database: data/meetings.db
+
+reports:
+  markdown_dir: reports/markdown
+  json_dir: reports/json

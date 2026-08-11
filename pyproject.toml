@@ -1,0 +1,30 @@
+[project]
+name = "memento"
+version = "0.1.0"
+description = "Memento - Your private AI memory for conversations."
+readme = "README.md"
+requires-python = ">=3.12"
+
+dependencies = [
+    "faster-whisper>=1.2.1",
+    "ollama>=0.6.2",
+    "pydantic>=2.13.4",
+    "pydantic-settings>=2.14.2",
+    "pyyaml>=6.0.3",
+    "rich>=15.0.0",
+    "sqlalchemy>=2.0.51",
+    "typer>=0.27.1",
+]
+
+[project.scripts]
+memento = "memento.cli.main:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "ruff>=0.16.1",
+]
