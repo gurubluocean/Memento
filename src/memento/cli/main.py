@@ -58,9 +58,9 @@ def list_meetings(
     """List recorded meetings."""
     service = QueryService()
     meetings = service.list_meetings(
-    limit=limit,
-    search=search,
-)
+        limit=limit,
+        search=search,
+    )
 
     if not meetings:
         console.print("[yellow]No meetings found.[/yellow]")

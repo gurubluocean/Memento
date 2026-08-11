@@ -17,8 +17,6 @@ class MeetingPersistenceService:
             connection.execute("BEGIN")
 
             try:
-                self._save_meeting(cursor, result)
-                self._save_summaries(cursor, result)
                 self._save_decisions(cursor, result)
                 self._save_action_items(cursor, result)
 
@@ -32,6 +30,9 @@ class MeetingPersistenceService:
         self,
         cursor,
         result: MeetingResult,
+        *,
+        report_path: str | None = None,
+        report_json_path: str | None = None,
     ) -> None:
         meeting_dir = result.recording.file_path.parent
 
@@ -56,36 +57,10 @@ class MeetingPersistenceService:
                 result.transcript.language,
                 str(meeting_dir),
                 str(result.transcript_path),
-                str(meeting_dir / "report.md"),
-                str(result.json_report),
+                report_path,
+                report_json_path,
             ),
         )
-
-    def _save_summaries(
-        self,
-        cursor,
-        result: MeetingResult,
-    ) -> None:
-        meeting_id = result.recording.file_path.parent.name
-
-        for summary in result.chunk_summaries:
-            cursor.execute(
-                """
-                INSERT INTO summaries (
-                    meeting_id,
-                    chunk_index,
-                    summary,
-                    context
-                )
-                VALUES (?, ?, ?, ?)
-                """,
-                (
-                    meeting_id,
-                    summary.chunk_index,
-                    summary.summary,
-                    summary.context,
-                ),
-            )
 
     def _save_decisions(
         self,
@@ -138,3 +113,69 @@ class MeetingPersistenceService:
                         "OPEN",
                     ),
                 )
+
+    def save_summary(
+        self,
+        meeting_id: str,
+        summary,
+    ) -> None:
+        with self.database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO summaries (
+                    meeting_id,
+                    chunk_index,
+                    summary,
+                    context
+                )
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    meeting_id,
+                    summary.chunk_index,
+                    summary.summary,
+                    summary.context,
+                ),
+            )
+            connection.commit()
+
+    def create_meeting(
+        self,
+        result: MeetingResult,
+    ) -> None:
+        with self.database.connect() as connection:
+            cursor = connection.cursor()
+
+            connection.execute("BEGIN")
+
+            try:
+                self._save_meeting(cursor, result)
+
+                connection.commit()
+
+            except Exception:
+                connection.rollback()
+                raise
+
+    def update_report_paths(
+        self,
+        result: MeetingResult,
+    ) -> None:
+        meeting_id = result.recording.file_path.parent.name
+        meeting_dir = result.recording.file_path.parent
+
+        with self.database.connect() as connection:
+            connection.execute(
+                """
+                UPDATE meetings
+                SET report_path = ?,
+                    report_json_path = ?
+                WHERE id = ?
+                """,
+                (
+                    str(meeting_dir / "report.md"),
+                    str(result.json_report),
+                    meeting_id,
+                ),
+            )
+            connection.commit()
