@@ -1,5 +1,8 @@
-import typer
 from pathlib import Path
+
+import typer
+from rich.panel import Panel
+from rich.table import Table
 
 from memento.pipeline import MeetingProcessor
 from memento.query import QueryService
@@ -9,6 +12,7 @@ from memento.renderer import (
     console,
     render_report,
 )
+from memento.utils import format_duration
 
 app = typer.Typer(
     help="Memento - Your private AI memory for conversations.",
@@ -35,22 +39,53 @@ def callback(
         ollama.shutdown()
 
 
-@app.command()
-def list() -> None:
+@app.command(name="list")
+def list_meetings(
+    limit: int = typer.Option(
+        20,
+        "--limit",
+        "-n",
+        min=1,
+        help="Maximum number of meetings to display.",
+    ),
+    search: str | None = typer.Option(
+        None,
+        "--search",
+        "-s",
+        help="Filter meetings by ID.",
+    ),
+) -> None:
     """List recorded meetings."""
     service = QueryService()
-    meetings = service.list_meetings()
+    meetings = service.list_meetings(
+    limit=limit,
+    search=search,
+)
 
     if not meetings:
         console.print("[yellow]No meetings found.[/yellow]")
         return
 
-    for meeting in meetings:
-        console.print(
-            f"{meeting['id']} "
-            f"{meeting['created_at']} "
-            f"{meeting['duration_seconds']:.1f}s"
+    table = Table(title="Meeting History")
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Created")
+    table.add_column("Meeting ID", overflow="fold")
+    table.add_column("Duration", justify="right")
+    table.add_column("Chunks", justify="right")
+    table.add_column("Language")
+
+    for index, meeting in enumerate(meetings, start=1):
+        language = meeting["language"] or "-"
+        table.add_row(
+            str(index),
+            meeting["created_at"],
+            meeting["id"],
+            format_duration(meeting["duration_seconds"]),
+            str(meeting["chunk_count"]),
+            language,
         )
+
+    console.print(table)
 
 
 @app.command()
@@ -67,38 +102,139 @@ def show(
         )
         raise typer.Exit(code=1)
 
-    console.print(f"[bold]Meeting:[/bold] {meeting['id']}")
-    console.print(f"Created: {meeting['created_at']}")
-    console.print(
-        f"Duration: {meeting['duration_seconds']:.1f}s"
+    # ── Meeting metadata ──────────────────────────────────────────────
+
+    metadata = Table.grid(padding=(0, 2))
+    metadata.add_column(style="bold")
+    metadata.add_column()
+
+    metadata.add_row("Meeting ID", meeting["id"])
+    metadata.add_row("Created", meeting["created_at"])
+    metadata.add_row(
+        "Duration",
+        format_duration(meeting["duration_seconds"]),
+    )
+    metadata.add_row(
+        "Language",
+        meeting["language"] or "-",
+    )
+    metadata.add_row(
+        "Persisted chunks",
+        str(meeting["chunk_count"]),
     )
 
-    console.print("\n[bold]Summaries[/bold]")
-    for summary in meeting["summaries"]:
-        console.print(
-            f"\nChunk {summary['chunk_index']}:"
+    report_path = meeting.get("report_path")
+
+    if report_path:
+        report_file = Path(report_path)
+        report_status = (
+            "[green]Available[/green]"
+            if report_file.is_file()
+            else "[yellow]Missing[/yellow]"
         )
-        console.print(summary["summary"])
+    else:
+        report_status = "[dim]Not available[/dim]"
 
-    console.print("\n[bold]Decisions[/bold]")
+    metadata.add_row(
+        "Report",
+        report_status,
+    )
+
+    console.print(
+        Panel(
+            metadata,
+            title="Meeting",
+            border_style="cyan",
+        )
+    )
+
+    # ── Chunk summaries ───────────────────────────────────────────────
+
+    console.print()
+    console.print(
+        f"[bold]Chunk Summaries ({meeting['chunk_count']})[/bold]"
+    )
+
+    if meeting["summaries"]:
+        for summary in meeting["summaries"]:
+            chunk_index = summary["chunk_index"]
+            context = summary.get("context")
+
+            title = f"Chunk {chunk_index}"
+
+            if context:
+                title += f" — {context}"
+
+            console.print()
+            console.print(
+                Panel(
+                    summary["summary"] or "[dim]No summary[/dim]",
+                    title=title,
+                    border_style="blue",
+                )
+            )
+    else:
+        console.print("[dim]No chunk summaries.[/dim]")
+
+    # ── Decisions ─────────────────────────────────────────────────────
+
+    console.print()
+    console.print(
+        f"[bold]Decisions ({len(meeting['decisions'])})[/bold]"
+    )
+
     if meeting["decisions"]:
-        for decision in meeting["decisions"]:
+        for index, decision in enumerate(
+            meeting["decisions"],
+            start=1,
+        ):
             console.print(
-                f"- {decision['decision']}"
+                f"  [bold]{index}.[/bold] "
+                f"{decision['decision']}"
             )
     else:
-        console.print("None")
+        console.print("[dim]None[/dim]")
 
-    console.print("\n[bold]Action Items[/bold]")
+    # ── Action items ─────────────────────────────────────────────────
+
+    console.print()
+    console.print(
+        f"[bold]Action Items ({len(meeting['action_items'])})[/bold]"
+    )
+
     if meeting["action_items"]:
-        for item in meeting["action_items"]:
-            console.print(
-                f"- {item['owner']}: "
-                f"{item['task']} "
-                f"[{item['status']}]"
+        table = Table()
+        table.add_column("#", justify="right", style="dim")
+        table.add_column("Status")
+        table.add_column("Owner")
+        table.add_column("Task", overflow="fold")
+        table.add_column("Deadline")
+
+        for index, item in enumerate(
+            meeting["action_items"],
+            start=1,
+        ):
+            status = (item["status"] or "UNKNOWN").upper()
+
+            table.add_row(
+                str(index),
+                status,
+                item["owner"] or "Unassigned",
+                item["task"] or "-",
+                item["deadline"] or "No deadline",
             )
+
+        console.print(table)
     else:
-        console.print("None")
+        console.print("[dim]None[/dim]")
+
+    # ── Report ────────────────────────────────────────────────────────
+
+    if report_path:
+        console.print()
+        console.print(
+            f"[dim]Full report:[/dim] {report_path}"
+        )
 
 
 @app.command()
@@ -106,6 +242,14 @@ def search(
     query: str,
 ) -> None:
     """Search meeting summaries, decisions, and action items."""
+    query = query.strip()
+
+    if not query:
+        console.print(
+            "[yellow]Search query cannot be empty.[/yellow]"
+        )
+        raise typer.Exit(code=1)
+
     service = QueryService()
     results = service.search(query)
 
@@ -115,33 +259,77 @@ def search(
         )
         return
 
+    table = Table(title=f"Search: {query}")
+
+    table.add_column("Meeting", overflow="fold")
+    table.add_column("Date")
+    table.add_column("Source")
+    table.add_column("Chunk", justify="right")
+    table.add_column("Match", overflow="fold")
+
     for result in results:
-        console.print(
-            f"\n[bold]{result['meeting_id']}[/bold] "
-            f"({result['source']})"
+        chunk_index = result["chunk_index"]
+
+        table.add_row(
+            result["meeting_id"],
+            result["created_at"],
+            result["source"],
+            (
+                "-"
+                if chunk_index is None
+                else str(chunk_index)
+            ),
+            result["content"] or "-",
         )
-        console.print(result["content"])
+
+    console.print(table)
 
 
 @app.command()
-def tasks() -> None:
-    """List open action items."""
+def tasks(
+    status: str | None = typer.Option(
+        None,
+        "--status",
+        help="Filter by task status.",
+    ),
+    owner: str | None = typer.Option(
+        None,
+        "--owner",
+        help="Filter by owner.",
+    ),
+) -> None:
+    """List action items."""
     service = QueryService()
-    tasks = service.open_tasks()
+    tasks = service.list_tasks(
+        status=status,
+        owner=owner,
+    )
 
     if not tasks:
-        console.print("[yellow]No open tasks.[/yellow]")
+        console.print("[yellow]No matching tasks.[/yellow]")
         return
 
-    for task in tasks:
-        owner = task["owner"] or "Unassigned"
-        deadline = task["deadline"] or "No deadline"
+    table = Table(title="Action Items")
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Status")
+    table.add_column("Owner")
+    table.add_column("Task", overflow="fold")
+    table.add_column("Deadline")
+    table.add_column("Meeting", overflow="fold")
 
-        console.print(
-            f"- [bold]{owner}[/bold]: "
-            f"{task['task']} "
-            f"(deadline: {deadline})"
+
+    for index, task in enumerate(tasks, start=1):
+        status = (task["status"] or "UNKNOWN").upper()
+        table.add_row(
+            str(index),
+            status,
+            task["owner"] or "Unassigned",
+            task["task"],
+            task["deadline"] or "No deadline",
+            task["meeting_id"],
         )
+
+    console.print(table)
 
 @app.command()
 def report(
@@ -189,8 +377,18 @@ def report(
         )
         raise typer.Exit(code=1)
 
+    report_file = Path(report_path)
+
+    if not report_file.is_file():
+        console.print(
+            "[yellow]The meeting has a report path, "
+            f"but the file does not exist:[/yellow]\n"
+            f"  {report_file}"
+        )
+        raise typer.Exit(code=1)
+
     try:
-        report_markdown = Path(report_path).read_text(
+        report_markdown = report_file.read_text(
             encoding="utf-8",
         )
     except OSError as exc:
@@ -198,6 +396,12 @@ def report(
             f"[red]Unable to read report: {exc}[/red]"
         )
         raise typer.Exit(code=1) from exc
+
+    if not report_markdown.strip():
+        console.print(
+            "[yellow]The report file is empty.[/yellow]"
+        )
+        raise typer.Exit(code=1)
 
     render_report(report_markdown)
 

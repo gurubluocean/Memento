@@ -5,18 +5,47 @@ class QueryService:
     def __init__(self) -> None:
         self.database = Database()
 
-    def list_meetings(self) -> list[dict]:
+    def list_meetings(
+        self,
+        limit: int = 20,
+        search: str | None = None,
+    ) -> list[dict]:
+        query = """
+            SELECT
+                m.id,
+                m.created_at,
+                m.duration_seconds,
+                m.language,
+                COUNT(s.id) AS chunk_count
+            FROM meetings m
+            LEFT JOIN summaries s
+                ON s.meeting_id = m.id
+        """
+
+        parameters: list[object] = []
+
+        if search:
+            query += """
+                WHERE m.id LIKE ?
+            """
+            parameters.append(f"%{search.strip()}%")
+
+        query += """
+            GROUP BY
+                m.id,
+                m.created_at,
+                m.duration_seconds,
+                m.language
+            ORDER BY m.created_at DESC
+            LIMIT ?
+        """
+
+        parameters.append(limit)
+
         with self.database.connect() as connection:
             rows = connection.execute(
-                """
-                SELECT
-                    id,
-                    created_at,
-                    duration_seconds,
-                    language
-                FROM meetings
-                ORDER BY created_at DESC
-                """
+                query,
+                parameters,
             ).fetchall()
 
         return [dict(row) for row in rows]
@@ -55,7 +84,7 @@ class QueryService:
                     context
                 FROM summaries
                 WHERE meeting_id = ?
-                ORDER BY chunk_index
+                ORDER BY chunk_index ASC
                 """,
                 (meeting_id,),
             ).fetchall()
@@ -87,6 +116,8 @@ class QueryService:
 
         meeting = dict(meeting_row)
 
+        meeting["chunk_count"] = len(summary_rows)
+
         meeting["summaries"] = [
             dict(row)
             for row in summary_rows
@@ -105,10 +136,8 @@ class QueryService:
         return meeting
 
 
-    def search(
-        self,
-        query: str,
-    ) -> list[dict]:
+    def search(self, query: str) -> list[dict]:
+        """Search meeting summaries, decisions, and action items."""
         query = query.strip()
 
         if not query:
@@ -116,83 +145,77 @@ class QueryService:
 
         search_term = f"%{query}%"
 
+        sql = """
+            SELECT
+                m.id AS meeting_id,
+                m.created_at,
+                s.chunk_index,
+                s.summary AS content,
+                'summary' AS source
+            FROM summaries s
+            JOIN meetings m
+                ON m.id = s.meeting_id
+            WHERE s.summary LIKE ?
+
+            UNION ALL
+
+            SELECT
+                m.id AS meeting_id,
+                m.created_at,
+                s.chunk_index,
+                s.context AS content,
+                'context' AS source
+            FROM summaries s
+            JOIN meetings m
+                ON m.id = s.meeting_id
+            WHERE s.context LIKE ?
+
+            UNION ALL
+
+            SELECT
+                m.id AS meeting_id,
+                m.created_at,
+                NULL AS chunk_index,
+                d.decision AS content,
+                'decision' AS source
+            FROM decisions d
+            JOIN meetings m
+                ON m.id = d.meeting_id
+            WHERE d.decision LIKE ?
+
+            UNION ALL
+
+            SELECT
+                m.id AS meeting_id,
+                m.created_at,
+                NULL AS chunk_index,
+                a.task AS content,
+                'action item' AS source
+            FROM action_items a
+            JOIN meetings m
+                ON m.id = a.meeting_id
+            WHERE a.task LIKE ?
+
+            UNION ALL
+
+            SELECT
+                m.id AS meeting_id,
+                m.created_at,
+                NULL AS chunk_index,
+                a.owner AS content,
+                'owner' AS source
+            FROM action_items a
+            JOIN meetings m
+                ON m.id = a.meeting_id
+            WHERE a.owner LIKE ?
+
+            ORDER BY created_at DESC
+        """
+
         with self.database.connect() as connection:
             rows = connection.execute(
-                """
-                SELECT
-                    m.id AS meeting_id,
-                    m.created_at,
-                    s.summary AS content,
-                    'summary' AS source
-                FROM summaries s
-                JOIN meetings m
-                    ON m.id = s.meeting_id
-                WHERE s.summary LIKE ?
-
-                UNION ALL
-
-                SELECT
-                    m.id AS meeting_id,
-                    m.created_at,
-                    s.context AS content,
-                    'context' AS source
-                FROM summaries s
-                JOIN meetings m
-                    ON m.id = s.meeting_id
-                WHERE s.context LIKE ?
-
-                UNION ALL
-
-                SELECT
-                    m.id AS meeting_id,
-                    m.created_at,
-                    d.decision AS content,
-                    'decision' AS source
-                FROM decisions d
-                JOIN meetings m
-                    ON m.id = d.meeting_id
-                WHERE d.decision LIKE ?
-
-                UNION ALL
-
-                SELECT
-                    m.id AS meeting_id,
-                    m.created_at,
-                    a.task AS content,
-                    'action_item' AS source
-                FROM action_items a
-                JOIN meetings m
-                    ON m.id = a.meeting_id
-                WHERE a.task LIKE ?
-
-                UNION ALL
-
-                SELECT
-                    m.id AS meeting_id,
-                    m.created_at,
-                    a.owner AS content,
-                    'owner' AS source
-                FROM action_items a
-                JOIN meetings m
-                    ON m.id = a.meeting_id
-                WHERE a.owner LIKE ?
-
-                UNION ALL
-
-                SELECT
-                    m.id AS meeting_id,
-                    m.created_at,
-                    a.deadline AS content,
-                    'deadline' AS source
-                FROM action_items a
-                JOIN meetings m
-                    ON m.id = a.meeting_id
-                WHERE a.deadline LIKE ?
-
-                ORDER BY created_at DESC
-                """,
+                sql,
                 (
-                    search_term,
                     search_term,
                     search_term,
                     search_term,
@@ -220,7 +243,15 @@ class QueryService:
                 JOIN meetings m
                     ON m.id = a.meeting_id
                 WHERE a.status = ?
-                ORDER BY m.created_at DESC, a.id
+                ORDER BY
+                    CASE
+                        WHEN a.deadline IS NULL OR a.deadline = ''
+                        THEN 1
+                        ELSE 0
+                    END,
+                    a.deadline ASC,
+                    m.created_at DESC,
+                    a.id
                 """,
                 ("OPEN",),
             ).fetchall()
@@ -231,15 +262,7 @@ class QueryService:
         with self.database.connect() as connection:
             row = connection.execute(
                 """
-                SELECT
-                    id,
-                    created_at,
-                    duration_seconds,
-                    language,
-                    directory,
-                    transcript_path,
-                    report_path,
-                    report_json_path
+                SELECT id
                 FROM meetings
                 ORDER BY created_at DESC
                 LIMIT 1
@@ -249,4 +272,57 @@ class QueryService:
         if row is None:
             return None
 
-        return dict(row)
+        return self.get_meeting(row["id"])
+
+    def list_tasks(
+        self,
+        status: str | None = None,
+        owner: str | None = None,
+    ) -> list[dict]:
+        query = """
+            SELECT
+                a.id,
+                a.meeting_id,
+                a.owner,
+                a.task,
+                a.deadline,
+                a.status,
+                m.created_at
+            FROM action_items a
+            JOIN meetings m
+                ON m.id = a.meeting_id
+        """
+
+        conditions = []
+        parameters: list[str] = []
+
+        if status:
+            conditions.append("UPPER(a.status) = UPPER(?)")
+            parameters.append(status.strip())
+
+        if owner:
+            conditions.append("LOWER(a.owner) LIKE LOWER(?)")
+            parameters.append(f"%{owner.strip()}%")
+
+        if conditions:
+            query += " WHERE " + " AND ".join(conditions)
+
+        query += """
+            ORDER BY
+                CASE
+                    WHEN a.deadline IS NULL OR a.deadline = ''
+                    THEN 1
+                    ELSE 0
+                END,
+                a.deadline ASC,
+                m.created_at DESC,
+                a.id ASC
+        """
+
+        with self.database.connect() as connection:
+            rows = connection.execute(
+                query,
+                parameters,
+            ).fetchall()
+
+        return [dict(row) for row in rows]

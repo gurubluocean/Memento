@@ -73,27 +73,36 @@ def _render_action_items(content: str) -> None:
         return
 
     rows = [
-        line.strip("|").split("|")
+        [cell.strip() for cell in line.strip("|").split("|")]
         for line in table_lines
     ]
 
-    headers = [
-        cell.strip()
-        for cell in rows[0]
-    ]
+    headers = rows[0]
 
-    table = Table()
+    if not headers:
+        console.print(Markdown(content))
+        return
+
+    table = Table(
+        show_header=True,
+        header_style="bold",
+    )
 
     for header in headers:
-        table.add_column(header)
+        table.add_column(
+            header,
+            overflow="fold",
+            no_wrap=False,
+        )
 
     for row in rows[2:]:
-        values = [
-            cell.strip()
-            for cell in row
-        ]
+        if len(row) != len(headers):
+            continue
 
-        if len(values) == len(headers):
-            table.add_row(*values)
+        table.add_row(*row)
+
+    if table.row_count == 0:
+        console.print(Markdown(content))
+        return
 
     console.print(table)
