@@ -432,6 +432,28 @@ def doctor() -> None:
     if not all(check.ok for check in checks):
         raise typer.Exit(code=1)
 
+
+@app.command()
+def warmup() -> None:
+    """Prepare Ollama and the configured model."""
+
+    manager = OllamaManager()
+
+    try:
+        manager.ensure_ready()
+
+        console.print(
+            f"[green]✓ Ollama ready "
+            f"({manager.model})[/green]"
+        )
+    except Exception as exc:
+        console.print(
+            f"[red]✗ Ollama warmup failed: {exc}[/red]"
+        )
+        raise typer.Exit(code=1) from exc
+    finally:
+        manager.shutdown()
+
 def main() -> None:
     app()
 

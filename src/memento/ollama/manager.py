@@ -198,3 +198,11 @@ class OllamaManager:
             )
 
         return f"{parsed.hostname}:{parsed.port}"
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    def warmup(self) -> None:
+        """Ensure Ollama and the configured model are ready."""
+        self.ensure_ready()
