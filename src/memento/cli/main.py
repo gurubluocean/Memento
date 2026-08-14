@@ -15,6 +15,11 @@ from memento.renderer import (
 from memento.utils import format_duration
 
 from memento.doctor import DoctorService
+from memento.ask import AskService
+from memento.reporting import ReportRecoveryService
+from memento.reporting.reprocessing import (
+    MeetingReprocessingService,
+)
 
 app = typer.Typer(
     help="Memento - Your private AI memory for conversations.",
@@ -86,7 +91,7 @@ def list_meetings(
             format_duration(meeting["duration_seconds"]),
             str(meeting["chunk_count"]),
             language,
-            meeting["status"]
+            meeting["status"],
         )
 
     console.print(table)
@@ -325,7 +330,6 @@ def tasks(
     table.add_column("Deadline")
     table.add_column("Meeting", overflow="fold")
 
-
     for index, task in enumerate(tasks, start=1):
         status = (task["status"] or "UNKNOWN").upper()
         table.add_row(
@@ -338,6 +342,7 @@ def tasks(
         )
 
     console.print(table)
+
 
 @app.command()
 def report(
@@ -370,7 +375,7 @@ def report(
             "[yellow]Use either a meeting ID or --latest, not both.[/yellow]"
         )
         raise typer.Exit(code=1)
-    
+
     if meeting is None:
         console.print(
             "[yellow]Meeting not found.[/yellow]"
@@ -406,12 +411,108 @@ def report(
         raise typer.Exit(code=1) from exc
 
     if not report_markdown.strip():
-        console.print(
-            "[yellow]The report file is empty.[/yellow]"
-        )
+        console.print("[yellow]The report file is empty.[/yellow]")
         raise typer.Exit(code=1)
 
     render_report(report_markdown)
+
+
+@app.command("regenerate-report")
+def regenerate_report(
+    meeting_id: str = typer.Argument(
+        ...,
+        help="Meeting ID to regenerate the report for.",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Regenerate an existing report.",
+    ),
+) -> None:
+    """Generate a missing report or regenerate an existing report."""
+    meeting_id = meeting_id.strip()
+
+    if not meeting_id:
+        console.print("[red]✗ Meeting ID cannot be empty.[/red]")
+        raise typer.Exit(code=1)
+
+    recovery = ReportRecoveryService()
+
+    try:
+        report_path = recovery.recover(
+            meeting_id,
+            force=force,
+        )
+
+    except FileExistsError:
+        console.print(
+            "[yellow]⚠ Report already exists. " "Use --force to regenerate it.[/yellow]"
+        )
+        raise typer.Exit(code=1)
+
+    except FileNotFoundError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    except RuntimeError as exc:
+        console.print(f"[red]✗ Report regeneration failed: " f"{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    except OSError as exc:
+        console.print(f"[red]✗ Unable to access meeting data: " f"{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    try:
+        report_markdown = report_path.read_text(
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        console.print(f"[red]✗ Unable to read generated report: " f"{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    if not report_markdown.strip():
+        console.print("[red]✗ Generated report is empty.[/red]")
+        raise typer.Exit(code=1)
+
+    console.print("\n[green]✓ Report regenerated[/green]\n")
+
+    render_report(report_markdown)
+
+
+@app.command("reprocess-meeting")
+def reprocess_meeting(
+    meeting_id: str = typer.Argument(
+        ...,
+        help="Meeting ID to reprocess from its original recording.",
+    ),
+) -> None:
+    """Re-transcribe and fully reprocess an existing meeting."""
+
+    meeting_id = meeting_id.strip()
+
+    if not meeting_id:
+        console.print("[red]✗ Meeting ID cannot be empty.[/red]")
+        raise typer.Exit(code=1)
+
+    service = MeetingReprocessingService()
+
+    try:
+        service.reprocess(meeting_id)
+
+    except FileNotFoundError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    except RuntimeError as exc:
+        console.print(f"[red]✗ Reprocessing failed: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    except OSError as exc:
+        console.print(f"[red]✗ Unable to access meeting data: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print("\n[green]✓ Meeting reprocessed successfully[/green]\n")
+
 
 @app.command()
 def doctor() -> None:
@@ -453,6 +554,23 @@ def warmup() -> None:
         raise typer.Exit(code=1) from exc
     finally:
         manager.shutdown()
+
+
+@app.command()
+def ask(question: str) -> None:
+    """Ask a natural-language question about recorded meetings."""
+
+    try:
+        answer = AskService().ask(question)
+    except ValueError as exc:
+        console.print(f"[red]✗ {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    except Exception as exc:
+        console.print(f"[red]✗ Failed to answer question: {exc}[/red]")
+        raise typer.Exit(code=1) from exc
+
+    console.print(answer)
+
 
 def main() -> None:
     app()

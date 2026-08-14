@@ -329,3 +329,221 @@ class QueryService:
             ).fetchall()
 
         return [dict(row) for row in rows]
+
+    def search_for_ask(
+        self,
+        category: str,
+        queries: list[str],
+    ) -> list[dict]:
+        """Retrieve meeting information for the natural-language ask flow."""
+        allowed_categories = {
+            "decisions",
+            "action_items",
+            "summaries",
+            "search",
+        }
+
+        if category not in allowed_categories:
+            raise ValueError(
+                f"Unsupported ask category: {category!r}"
+            )
+
+        cleaned_queries = list(
+            dict.fromkeys(
+                query.strip()
+                for query in queries
+                if isinstance(query, str) and query.strip()
+            )
+        )
+
+        with self.database.connect() as connection:
+            if category == "decisions":
+                rows = connection.execute(
+                    """
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        NULL AS chunk_index,
+                        d.decision AS content,
+                        'decision' AS source
+                    FROM decisions d
+                    JOIN meetings m
+                        ON m.id = d.meeting_id
+                    ORDER BY
+                        m.created_at DESC,
+                        d.id
+                    """
+                ).fetchall()
+
+            elif category == "action_items":
+                rows = connection.execute(
+                    """
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        NULL AS chunk_index,
+                        a.task AS content,
+                        'action item' AS source
+                    FROM action_items a
+                    JOIN meetings m
+                        ON m.id = a.meeting_id
+                    ORDER BY
+                        m.created_at DESC,
+                        a.id
+                    """
+                ).fetchall()
+
+            elif category == "summaries":
+                rows = connection.execute(
+                    """
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        s.chunk_index,
+                        s.summary AS content,
+                        'summary' AS source
+                    FROM summaries s
+                    JOIN meetings m
+                        ON m.id = s.meeting_id
+
+                    UNION ALL
+
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        s.chunk_index,
+                        s.context AS content,
+                        'context' AS source
+                    FROM summaries s
+                    JOIN meetings m
+                        ON m.id = s.meeting_id
+
+                    ORDER BY
+                        created_at DESC,
+                        chunk_index ASC
+                    """
+                ).fetchall()
+
+            else:
+                if not cleaned_queries:
+                    return []
+
+                conditions: list[str] = []
+                parameters: list[str] = []
+
+                for query in cleaned_queries:
+                    search_term = f"%{query}%"
+
+                    conditions.append(
+                        """
+                        (
+                            s.summary LIKE ?
+                            OR s.context LIKE ?
+                            OR d.decision LIKE ?
+                            OR a.task LIKE ?
+                            OR a.owner LIKE ?
+                        )
+                        """
+                    )
+
+                    parameters.extend(
+                        [
+                            search_term,
+                            search_term,
+                            search_term,
+                            search_term,
+                            search_term,
+                        ]
+                    )
+
+                rows = connection.execute(
+                    f"""
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        s.chunk_index,
+                        s.summary AS content,
+                        'summary' AS source
+                    FROM summaries s
+                    JOIN meetings m
+                        ON m.id = s.meeting_id
+                    LEFT JOIN decisions d
+                        ON d.meeting_id = m.id
+                    LEFT JOIN action_items a
+                        ON a.meeting_id = m.id
+                    WHERE {" OR ".join(conditions)}
+
+                    UNION
+
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        s.chunk_index,
+                        s.context AS content,
+                        'context' AS source
+                    FROM summaries s
+                    JOIN meetings m
+                        ON m.id = s.meeting_id
+                    LEFT JOIN decisions d
+                        ON d.meeting_id = m.id
+                    LEFT JOIN action_items a
+                        ON a.meeting_id = m.id
+                    WHERE {" OR ".join(conditions)}
+
+                    UNION
+
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        NULL AS chunk_index,
+                        d.decision AS content,
+                        'decision' AS source
+                    FROM decisions d
+                    JOIN meetings m
+                        ON m.id = d.meeting_id
+                    LEFT JOIN summaries s
+                        ON s.meeting_id = m.id
+                    LEFT JOIN action_items a
+                        ON a.meeting_id = m.id
+                    WHERE {" OR ".join(conditions)}
+
+                    UNION
+
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        NULL AS chunk_index,
+                        a.task AS content,
+                        'action item' AS source
+                    FROM action_items a
+                    JOIN meetings m
+                        ON m.id = a.meeting_id
+                    LEFT JOIN summaries s
+                        ON s.meeting_id = m.id
+                    LEFT JOIN decisions d
+                        ON d.meeting_id = m.id
+                    WHERE {" OR ".join(conditions)}
+
+                    UNION
+
+                    SELECT
+                        m.id AS meeting_id,
+                        m.created_at,
+                        NULL AS chunk_index,
+                        a.owner AS content,
+                        'owner' AS source
+                    FROM action_items a
+                    JOIN meetings m
+                        ON m.id = a.meeting_id
+                    LEFT JOIN summaries s
+                        ON s.meeting_id = m.id
+                    LEFT JOIN decisions d
+                        ON d.meeting_id = m.id
+                    WHERE {" OR ".join(conditions)}
+
+                    ORDER BY created_at DESC
+                    """,
+                    parameters * 5,
+                ).fetchall()
+
+        return [dict(row) for row in rows]

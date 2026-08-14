@@ -8,20 +8,21 @@ recording:
 
   input_device: ":0"
 
-  sample_rate: 16000
+  # sample_rate: 16000
+  sample_rate: 24000
   channels: 1
 
   keep_audio: true
   retention_days: 180
 
 transcription:
-  model: small
-  compute_type: int8
-  beam_size: 5
-  vad_filter: true
-  language: null
+  model: mlx-community/parakeet-tdt-0.6b-v2
+  chunk_duration: 120
+  overlap_duration: 15
+  language: en
+  output_directory: data/meetings
   
-  output_directory: data/transcripts
+  # output_directory: data/transcripts
 
 chunking:
   target_tokens: 1800

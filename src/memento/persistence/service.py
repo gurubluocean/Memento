@@ -231,3 +231,54 @@ class MeetingPersistenceService:
                 (status, meeting_id),
             )
             connection.commit()
+
+    def reset_processing_data(
+        self,
+        meeting_id: str,
+    ) -> None:
+        """Clear derived processing data before reprocessing a meeting."""
+        with self.database.connect() as connection:
+            connection.execute("BEGIN")
+
+            try:
+                connection.execute(
+                    """
+                    DELETE FROM decisions
+                    WHERE meeting_id = ?
+                    """,
+                    (meeting_id,),
+                )
+
+                connection.execute(
+                    """
+                    DELETE FROM action_items
+                    WHERE meeting_id = ?
+                    """,
+                    (meeting_id,),
+                )
+
+                connection.execute(
+                    """
+                    DELETE FROM summaries
+                    WHERE meeting_id = ?
+                    """,
+                    (meeting_id,),
+                )
+
+                connection.execute(
+                    """
+                    UPDATE meetings
+                    SET
+                        report_path = NULL,
+                        report_json_path = NULL,
+                        status = 'PROCESSING'
+                    WHERE id = ?
+                    """,
+                    (meeting_id,),
+                )
+
+                connection.commit()
+
+            except Exception:
+                connection.rollback()
+                raise

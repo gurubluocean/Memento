@@ -23,11 +23,9 @@ class RecordingConfig(BaseModel):
 
 class TranscriptionConfig(BaseModel):
     model: str
-    compute_type: str
-    beam_size: int
-    vad_filter: bool
-    language: str | None = None
-
+    chunk_duration: float = 120.0
+    overlap_duration: float = 15.0
+    language: str | None = "en"
     output_directory: Path
 
 

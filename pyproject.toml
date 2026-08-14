@@ -8,6 +8,7 @@ requires-python = ">=3.12"
 dependencies = [
     "faster-whisper>=1.2.1",
     "ollama>=0.6.2",
+    "parakeet-mlx>=0.5.2",
     "pydantic>=2.13.4",
     "pydantic-settings>=2.14.2",
     "pyyaml>=6.0.3",

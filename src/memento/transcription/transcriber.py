@@ -1,4 +1,6 @@
-from faster_whisper import WhisperModel
+from huggingface_hub import snapshot_download
+from huggingface_hub.errors import LocalEntryNotFoundError
+from parakeet_mlx import from_pretrained
 
 from memento.config import settings
 from memento.models import Recording, Transcript, TranscriptSegment
@@ -6,36 +8,60 @@ from memento.models import Recording, Transcript, TranscriptSegment
 
 class Transcriber:
     def __init__(self) -> None:
-        self.model = WhisperModel(
-            settings.transcription.model,
-            compute_type=settings.transcription.compute_type,
-        )
+        model_id = settings.transcription.model
 
-    def transcribe(self, recording: Recording) -> Transcript:
-        segments, info = self.model.transcribe(
+        try:
+            model_path = snapshot_download(
+                model_id,
+                local_files_only=True,
+            )
+        except LocalEntryNotFoundError:
+            model_path = snapshot_download(
+                model_id,
+            )
+
+        self.model = from_pretrained(model_path)
+
+    def transcribe(
+        self,
+        recording: Recording,
+    ) -> Transcript:
+        result = self.model.transcribe(
             str(recording.file_path),
-            beam_size=settings.transcription.beam_size,
-            vad_filter=settings.transcription.vad_filter,
-            language=settings.transcription.language,
+            chunk_duration=(
+                settings.transcription.chunk_duration
+            ),
+            overlap_duration=(
+                settings.transcription.overlap_duration
+            ),
         )
 
-        transcript_segments: list[TranscriptSegment] = []
+        segments: list[TranscriptSegment] = []
         text_parts: list[str] = []
 
-        for segment in segments:
-            transcript_segments.append(
+        for sentence in result.sentences:
+            text = sentence.text.strip()
+
+            if not text:
+                continue
+
+            segments.append(
                 TranscriptSegment(
-                    start=segment.start,
-                    end=segment.end,
-                    text=segment.text.strip(),
+                    start=sentence.start,
+                    end=sentence.end,
+                    text=text,
                 )
             )
-            text_parts.append(segment.text.strip())
+
+            text_parts.append(text)
 
         return Transcript(
             recording_path=recording.file_path,
-            language=info.language,
+            language=(
+                settings.transcription.language
+                or "en"
+            ),
             duration_seconds=recording.duration_seconds,
             text="\n".join(text_parts),
-            segments=transcript_segments,
+            segments=segments,
         )
